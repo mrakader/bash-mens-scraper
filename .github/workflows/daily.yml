@@ -24,7 +24,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          lfs: true
+          lfs: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -35,6 +35,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Pull only own LFS database
+        run: git lfs pull --include="bash_mens.db.gz" --exclude=""
       - name: Decompress existing DB (if present)
         run: |
           if [ -f bash_mens.db.gz ]; then
@@ -44,7 +46,7 @@ jobs:
       - name: Skip the retry if today's data is already saved
         if: github.event.schedule == '0 15 * * *'
         run: |
-          if [ "$(git log -1 --format=%s)" = "daily scrape $(date -u +%Y-%m-%d)" ]; then
+          if [ "$(git log -1 --format=%s)" = "daily scrape $(date -u +%Y-%m-%d)" ] || python retry_guard.py; then
             echo "Today's data already committed by the 12:00 run - retry not needed."
             echo "SKIP=1" >> "$GITHUB_ENV"
           else
@@ -69,24 +71,10 @@ jobs:
         if: env.SKIP != '1'
         run: |
           if [ -f bash_mens.db ]; then
-            gzip -fc bash_mens.db > bash_mens.db.gz
+            gzip -nfc bash_mens.db > bash_mens.db.gz
             ls -lh bash_mens.db bash_mens.db.gz
           fi
 
-      - name: Commit DB.gz if healthy + changed
+      - name: Publish own DB with bounded retry
         if: env.SKIP != '1'
-        run: |
-          set -euo pipefail
-          git config user.email "actions@github.com"
-          git config user.name  "github-actions[bot]"
-          if [ -f bash_mens.db.gz ]; then
-            git add bash_mens.db.gz
-            if git diff --staged --quiet; then
-              echo "No DB changes - skipping commit."
-            else
-              git commit -m "daily scrape $(date -u +%Y-%m-%d)"
-              git push
-            fi
-          else
-            echo "No DB produced — nothing to commit."
-          fi
+        run: bash .github/scripts/publish_data.sh bash_mens.db.gz "daily scrape $(date -u +%F)"
